@@ -252,20 +252,9 @@ LabPolicy-CLI/
 │   ├── DIAGNOSTICO.cmd
 │   ├── RESTAURAR.cmd
 │   └── pruebas/
-├── docs/                        # Manuales, cobertura y validación
-└── datos/                       # Datos de ejecución (no publicar)
 ```
 
 Los nombres de algunos archivos y esquemas internos se conservan para no romper la compatibilidad. El nombre de presentación de la aplicación es LabPolicy CLI.
-
-### Documentación complementaria
-
-- [Manual de herramientas](docs/MANUAL.txt)
-- [Cobertura y límites](docs/COBERTURA.txt)
-- [Planes ante fallos](docs/PLANES_ANTE_FALLOS.txt)
-- [Validación general](docs/VALIDACION.txt)
-- [Auditoría de la revisión](docs/AUDITORIA.md)
-- [Manifiesto de integridad](docs/SHA256SUMS.txt)
 
 ## Estado de desarrollo y validación
 
