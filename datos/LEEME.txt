@@ -1,0 +1,3 @@
+﻿Esta carpeta contiene las sesiones de reserva y copias adicionales cuando se generan.
+Ubicaciones principales: %LOCALAPPDATA%/RTICS-Herramientas y RTICS-Revision.
+Conserva completa cada carpeta de respaldo; no incluye una imagen ni documentos del equipo.

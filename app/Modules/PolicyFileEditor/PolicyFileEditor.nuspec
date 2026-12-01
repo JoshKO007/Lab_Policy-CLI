@@ -1,0 +1,16 @@
+<?xml version="1.0"?>
+<package xmlns="http://schemas.microsoft.com/packaging/2011/08/nuspec.xsd">
+  <metadata>
+    <id>PolicyFileEditor</id>
+    <version>3.0.1</version>
+    <authors>Dave Wyatt</authors>
+    <owners>Home</owners>
+    <licenseUrl>https://www.apache.org/licenses/LICENSE-2.0.html</licenseUrl>
+    <projectUrl>https://github.com/dlwyatt/PolicyFileEditor</projectUrl>
+    <requireLicenseAcceptance>true</requireLicenseAcceptance>
+    <description>Commands and DSC resource for modifying Administrative Templates settings in local GPO registry.pol files.</description>
+    <releaseNotes>Updated resource schemas to be more friendly with Invoke-DscResource.</releaseNotes>
+    <copyright>(c) 2015 Dave Wyatt. All rights reserved.</copyright>
+    <tags>PSModule PSIncludes_Function PSFunction_Set-PolicyFileEntry PSFunction_Remove-PolicyFileEntry PSFunction_Get-PolicyFileEntry PSFunction_Update-GptIniVersion PSCommand_Set-PolicyFileEntry PSCommand_Remove-PolicyFileEntry PSCommand_Get-PolicyFileEntry PSCommand_Update-GptIniVersion PSIncludes_DscResource PSDscResource_cAccountAdministrativeTemplateSetting PSDscResource_cAdministrativeTemplateSetting</tags>
+  </metadata>
+</package>

@@ -1,0 +1,70 @@
+﻿LabPolicy CLI 8.2
+DIAGNÓSTICO Y ADMINISTRACIÓN LOCAL DE WINDOWS
+Creado por Joshtin Yael Cortes López
+
+USO AUTORIZADO
+Solo en equipos propios o administrados con permiso explícito.
+
+INICIO
+1. Extrae TODO el ZIP en una carpeta. Conserva todas las subcarpetas.
+2. Abre INICIAR.cmd. Verás el menú con 17 opciones.
+3. Para información y pruebas del usuario, inicia SIN elevar.
+4. Para aplicar/restaurar bloqueos, elige E y continúa en la ventana elevada.
+   Acepta la elevación habitual de Windows; no se guardan credenciales.
+
+OPCIONES PRINCIPALES
+1  Diagnóstico de restricciones y respaldo inicial.
+2  Quitar bloqueos existentes con el asistente avanzado de recuperación.
+3  Elegir qué bloquear o quitar, mostrando destino y alcance antes de aplicar.
+4  Restaurar cambios: POLITICAS.json o RESTAURAR.json según la herramienta.
+5  Pruebas funcionales automáticas y observadas por el operador.
+6–16  Red/IP, serie/hardware, discos, dispositivos, usuarios, software,
+      servicios/tareas, seguridad, conexión y exportación de informes.
+
+17  Compatibilidad y virtualización / Safe Exam Browser.
+    Guía completa: docs/VIRTUALIZACION_SEB.md.
+    Diagnosticar → analizar → plan selectivo → reiniciar → comparar/probar.
+    Restauración del módulo: opción 17 → 5, archivo VIRTUALIZACION.json.
+    Respaldos por equipo: %ProgramData%/RTICS/Virtualizacion.
+    No desactiva VBS/HVCI/Credential Guard ni fuerza aceptación del examen.
+
+BLOQUEOS SELECCIONABLES
+Configuración/Panel, Administrador de tareas, descargas Edge/Chrome,
+Windows Installer/MSI, Ejecutar, Editor del Registro, almacenamiento extraíble
+(todo el equipo) y escritura en discos extraíbles (usuario elegido).
+La opción 3 elige explícitamente el perfil cargado. No modifica contraseñas
+ni pertenencia al grupo Administradores. Administrador de tareas es una función
+distinta de la cuenta administradora. No se bloquea la consola PowerShell.
+Las políticas locales pueden ser repuestas por GPO, MDM o quiosco.
+
+RESPALDOS
+Asistente avanzado: %LOCALAPPDATA%/RTICS-Revision.
+Herramientas nuevas: %LOCALAPPDATA%/RTICS-Herramientas.
+Si no se puede escribir, se intenta una ruta de reserva indicada en pantalla.
+Cuando el paquete está en otra unidad local, se intenta una segunda copia
+verificada en datos/Respaldos. La consola confirma el resultado.
+Restaurar requiere conservar toda la carpeta de sesión y el mismo equipo.
+Para políticas de usuario se requiere su perfil cargado.
+
+CARPETAS
+app/         Programa, consultas aisladas y módulos.
+utilidades/  Diagnóstico y restauración del asistente avanzado.
+docs/        Manual, cobertura, investigación, recuperación y validación.
+datos/       Sesiones y copias adicionales cuando corresponda.
+
+VALIDACIÓN
+Pasaron pruebas de código, POL, reversión de cambios, conflictos y rutas del
+menú en PowerShell 7.4.2/Linux. Los proveedores de Windows se simularon.
+Esta versión requiere probarse en una PC Windows de la escuela antes de usarla
+en varias máquinas. Diagnosticar no significa demostrar ausencia de bloqueos.
+El programa funciona sin descargar dependencias. Las pruebas de red solicitan
+un destino explícito; no se requiere internet para inventariar el equipo.
+
+MODO AUTOMÁTICO SEB: E → 17 → A.
+Diagnostica y selecciona únicamente el cambio mínimo de BCD si es elegible.
+Una confirmación física/de impacto; luego respaldo, aplicación, verificación y reporte.
+El reinicio y la prueba real SEB siguen siendo manuales.
+
+PLAN AMPLIADO SEB 8.2: E → 17 → C.
+Incluye plan de BCD, Hyper-V, VMP, WHP y Sandbox cuando son elegibles.
+Guía y límites: docs/COMBO_SEB_8.2.md. El modo A anterior sigue disponible.
