@@ -268,7 +268,7 @@ Antes de distribuir una versión estable, comprobar el funcionamiento en una má
 
 **Joshtin Yael Cortes López** — Desarrollo del proyecto LabPolicy CLI.
 
-La dependencia **PolicyFileEditor 3.0.1**, de Dave Wyatt, se distribuye bajo Apache License 2.0. Su licencia está incluida en [`app/Modules/PolicyFileEditor/LICENSE`](app/Modules/PolicyFileEditor/LICENSE). Conservar los avisos correspondientes.
+La dependencia **PolicyFileEditor 3.0.1**, de Dave Wyatt, se distribuye bajo Apache License 2.0. Su licencia está incluida en [`app/Modules/PolicyFileEditor/LICENSE`](app/Modules/PolicyFileEditor/LICENSE).
 
 La licencia del código propio queda sujeta a la autorización de publicación y a la incorporación del archivo `LICENSE` en la raíz del repositorio. La licencia de la dependencia no determina automáticamente la licencia del resto del proyecto.
 
