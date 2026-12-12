@@ -1,0 +1,17 @@
+# Metadatos del sistema
+.DS_Store
+._*
+__MACOSX/
+Thumbs.db
+# Datos de ejecucion: conservar solo el aviso original
+datos/*
+!datos/LEEME.txt
+# Informes y respaldos fuera de la carpeta prevista
+*.bak
+*.anterior
+*.new
+*.tmp
+*.log
+POLITICAS.json
+RESTAURAR.json
+VIRTUALIZACION.json

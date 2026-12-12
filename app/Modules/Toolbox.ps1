@@ -1,8 +1,9 @@
-﻿function Run-Inventory([string[]]$tasks) {
+﻿function Run-Inventory([string[]]$tasks,[switch]$CompactPolicy) {
     $folder=New-Session 'informe'
     $summary=@()
     foreach ($task in $tasks) {
-        $data=Invoke-Probe $task $folder
+        if ($CompactPolicy) { $data=Invoke-Probe $task $folder -CompactPolicy }
+        else { $data=Invoke-Probe $task $folder }
         $summary+=@($data | Select-Object Area,Estado,Error)
     }
     $summary | Export-Csv -LiteralPath (Join-Path $folder 'RESUMEN.csv') -NoTypeInformation -Encoding UTF8

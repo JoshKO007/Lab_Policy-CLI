@@ -25,36 +25,12 @@ foreach($candidate in @((Join-Path ([Environment]::GetFolderPath('LocalApplicati
 if (!$script:sessionBase) { throw 'No hay una carpeta escribible para informes y respaldos.' }
 $consoleSession=New-Session 'consola';$script:consoleLog=Join-Path $consoleSession 'CONSOLA.txt'
 while ($true) {
-    UI-Title
-    $permissionLabel=if ($script:isAdmin) { 'Administrador' } else { 'Usuario estándar' }
-    UI-Line ("Cuenta: $($id.Name)  |  Permisos: $permissionLabel") White
-    UI-Line 'Uso exclusivo en equipos propios o con autorización administrativa.' Yellow
-    UI-Section 'DIAGNÓSTICO Y ADMINISTRACIÓN DE DIRECTIVAS'
-    UI-Line '[1] Diagnosticar restricciones y generar respaldo inicial' Cyan
-    UI-Line '[2] Revisar y recuperar restricciones locales (asistente avanzado)' Cyan
-    UI-Line '[3] Administrar directivas locales seleccionadas' Magenta
-    UI-Line '[4] Restaurar cambios desde un respaldo' Magenta
-    UI-Line '[5] Comprobar funcionamiento y realizar pruebas guiadas' Cyan
-    UI-Section 'INVENTARIO Y HERRAMIENTAS DE SOPORTE'
-    UI-Line '[6] Red: IP, MAC, DNS y puerta de enlace' White
-    UI-Line '[7] Equipo: modelo, serie, procesador, RAM y Windows' White
-    UI-Line '[8] Discos, espacio, BitLocker y batería' White
-    UI-Line '[9] Dispositivos, controladores e impresoras' White
-    UI-Line '[10] Usuarios, perfiles y grupos administradores' White
-    UI-Line '[11] Software y actualizaciones instaladas' White
-    UI-Line '[12] Servicios, tareas e inicio automático' White
-    UI-Line '[13] Seguridad, firewall, TPM y certificados' White
-    UI-Line '[14] Prueba de conexión: ping y puerto TCP' White
-    UI-Line '[15] Informe técnico completo de solo lectura' White
-    UI-Line '[16] Ver carpetas de resultados y respaldos' White
-    UI-Line '[17] Compatibilidad y virtualización (Safe Exam Browser)' Cyan
-    UI-Section 'SESIÓN'
-    UI-Line '[E] Abrir con permisos de administrador   [0] Salir' Yellow
-    $choice=(Read-Host '  Elige una opción').Trim().ToUpperInvariant()
+    Show-MainMenu -Account $id.Name -Elevated $script:isAdmin
+    $choice=(Read-Host).Trim().ToUpperInvariant()
     if ($choice -eq '0') { break }
     try {
         switch ($choice) {
-            '1' { Launch-Legacy 'Diagnostic';Run-Inventory @('Restrictions') }
+            '1' { Launch-Legacy 'Diagnostic';Run-Inventory @('Restrictions') -CompactPolicy }
             '2' { Launch-Legacy 'Wizard' }
             '3' { Policy-Menu }
             '4' {
@@ -82,7 +58,7 @@ while ($true) {
                     UI-Line 'Continúa en la ventana elevada. Esta ventana conserva la sesión original para pruebas funcionales.' Cyan
                 }
             }
-            default { UI-Line 'Opción no válida.' Yellow }
+            default { UI-Line 'Opción no válida. Elige un número del 1 al 17, E o 0.' Yellow }
         }
     } catch { UI-Line ('No se completó la operación: '+$_.Exception.Message) Red }
     UI-Pause

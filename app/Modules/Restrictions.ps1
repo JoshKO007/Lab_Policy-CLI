@@ -1,4 +1,4 @@
-# RTICS 5.0 - Cambios complementarios, seleccionados individualmente.
+﻿# RTICS 5.0 - Cambios complementarios, seleccionados individualmente.
 function Extra-Hash($data) {
     $json=ConvertTo-Json -InputObject $data -Depth 15 -Compress
     $sha=[Security.Cryptography.SHA256]::Create()
@@ -252,21 +252,8 @@ function Find-Extras {
     $i=0
     foreach ($op in $ops) { $i++; $op.Id=$i; $op }
 }
-function Select-Extras {
-    $all=@($script:extraInventory)
-    if (!$all.Count) { return @() }
-    Show 'CAMBIOS COMPLEMENTARIOS OPCIONALES. Un adaptador deshabilitado o una denegacion puede ser intencional.'
-    foreach ($op in $all) { Show ("[{0}] {1}: {2}" -f $op.Id,$op.Kind,$op.Detail) }
-    $answer=(Read-Host 'Selecciona IDs separados por coma, TODOS, o Enter para omitir').Trim()
-    if (!$answer) { return @() }
-    if ($answer -ceq 'TODOS') { return $all }
-    if ($answer -notmatch '^\d+(\s*,\s*\d+)*$') { throw 'Seleccion no valida. No se modifico Windows.' }
-    $ids=@($answer.Split(',') | ForEach-Object { [int]$_.Trim() } | Select-Object -Unique)
-    foreach ($id in $ids) { if ($id -notin @($all.Id)) { throw 'ID no disponible. No se modifico Windows.' } }
-    return @($all | Where-Object { $_.Id -in $ids })
-}
 function Direct-PolicyExtras($blockedHives) {
-    foreach ($item in @(Candidates)) {
+    foreach ($item in $script:found) {
         if ($item.Path.Split(':')[0] -notin $blockedHives) { continue }
         if ($item.Path -like 'HKCU:*' -and !$sameUser) { continue }
         $before=[pscustomobject]@{Present=$true;Kind=$item.Kind;Value=$item.Value}
@@ -291,6 +278,7 @@ function Apply-Extras($ops) {
         Write-Extra $op $op.After
         if ((Extra-Hash (Read-Extra $op)) -ne $op.AfterHash) { throw "Cambio complementario no verificado: $($op.Detail)" }
         $op.State='APLICADO'; Save-Manifest
+        LP-Line "[CAMBIO VERIFICADO] $($op.Detail)" Green
         Journal 'EXTRA' ($op.Kind+':'+$op.Target) 'VERIFICADO'
     }
 }

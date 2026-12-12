@@ -79,6 +79,14 @@ function Apply-PolicyTransaction($tx,[string]$path) {
         if (!(Same-PolicyValue (Read-PolicyValue $op.Path $op.Name) $op.Before)) { throw 'El estado cambió desde el plan. Vuelve a diagnosticar.' }
     }
     Write-AtomicJson $tx $path # respaldo persistido antes de tocar Windows
+    $saved=Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($saved.Format -ne $tx.Format -or $saved.Operations.Count -ne $tx.Operations.Count) { throw 'Respaldo incompleto. Operación cancelada.' }
+    for ($index=0; $index -lt $tx.Operations.Count; $index++) {
+        $copy=$saved.Operations[$index]
+        $original=$tx.Operations[$index]
+        if ($copy.Path -ne $original.Path -or $copy.Name -ne $original.Name -or !(Same-PolicyValue $copy.Before $original.Before)) { throw 'Respaldo distinto del plan. Sin cambios.' }
+    }
+    LP-Line "[RESPALDO VERIFICADO] $path" Green
     Backup-Mirror (Split-Path $path -Parent)
     try {
         $tx.State='APLICANDO';Write-AtomicJson $tx $path
@@ -86,14 +94,17 @@ function Apply-PolicyTransaction($tx,[string]$path) {
             if (!(Same-PolicyValue (Read-PolicyValue $op.Path $op.Name) $op.Before)) { throw 'Cambio concurrente; operación detenida.' }
             $op.State='INICIADO';Write-AtomicJson $tx $path
             Set-PolicyValue $op $op.After
-            if (!(Same-PolicyValue (Read-PolicyValue $op.Path $op.Name) $op.After)) { throw 'La escritura no coincide con el plan.' }
+            $actual=Read-PolicyValue $op.Path $op.Name
+            if (!(Same-PolicyValue $actual $op.After)) { throw "La escritura no coincide con el plan: $($op.Title)." }
+            LP-Line "[REGISTRO VERIFICADO] $($op.Title)" Green
+            LP-Display $op.Name $actual 'Final'
             $op.State='APLICADO';Write-AtomicJson $tx $path
         }
         $tx.State='APLICADO_PENDIENTE_PRUEBA_FUNCIONAL';Write-AtomicJson $tx $path
     } catch {
         $failure=$_.Exception.Message
         $problems=@(Restore-PolicyTransaction $tx $path)
-        throw ("Falló la aplicación: $failure. Restauración: $($tx.State). Revisar $path")
+        throw ("Falló la aplicación de $($op.Title): $failure. $($problems -join ' | '). Restauración: $($tx.State). Revisar $path")
     } finally { Backup-Mirror (Split-Path $path -Parent) }
 }
 function Select-PolicyIds([string]$inputText,$catalog) {
@@ -103,23 +114,49 @@ function Select-PolicyIds([string]$inputText,$catalog) {
     return @($catalog | Where-Object { $_.Id -in $ids })
 }
 function Policy-Menu {
-    Assert-Admin
-    Assert-NoPendingPolicies
-    UI-Section 'Bloqueos seleccionables / quitar valores conocidos'
-    UI-Line 'B: bloquear. Q: quitar la política elegida. Enter: cancelar.' Cyan
-    $action=(Read-Host '  Acción').Trim().ToUpperInvariant();if (!$action) { return };if ($action -notin @('B','Q')) { throw 'Acción no válida.' }
+    . (Join-Path $PSScriptRoot 'PolicyView.ps1')
+    LP-Section '[3] Administrar directivas locales'
+    LP-Line 'Consulte el resultado en el perfil afectado. La presencia de un valor no identifica a quien lo impuso.'
+    LP-Line '[V] Consultar valores sin escribir' Cyan
+    LP-Line '[B] Activar el bloqueo seleccionado' Yellow
+    LP-Line '[Q] Quitar el valor local y dejarlo sin configurar' Yellow
+    LP-Line 'Activar una prohibición restringe la función. Desactivarla explícitamente usa un valor permisivo.'
+    LP-Line 'Q no escribe un permiso. Windows podrá aplicar su configuración predeterminada u otra directiva.'
+    do {
+        $action=(Read-Host '  Seleccione V, B o Q. Enter para volver').Trim().ToUpperInvariant()
+        if (!$action) { LP-Line '[CANCELADO] Sin cambios.'; return }
+        if ($action -in @('V','B','Q')) { break }
+        LP-Line '[ENTRADA NO VÁLIDA] Seleccione una letra del menú.' Yellow
+    } while ($true)
+    if ($action -ne 'V') { Assert-Admin; Assert-NoPendingPolicies }
     $catalog=@(Policy-Catalog)
-    Write-Host ($catalog | Select-Object Id,Title,Scope,Note | Format-Table -Wrap | Out-String -Width 120)
-    $selection=Read-Host '  IDs separados por coma';if (!$selection) { return }
-    $chosen=@(Select-PolicyIds $selection $catalog)
+    LP-Section 'CATÁLOGO | El estado se consulta para el destino elegido'
+    foreach ($item in $catalog) {
+        $scope=if ($item.Scope -eq 'User') { 'Perfil elegido' } else { 'Todo el equipo' }
+        LP-Line "[$($item.Id)] $($item.Title) | $scope" White
+        LP-Line ("  Al activar: "+(LP-State $item.Name ([pscustomobject]@{Kind='DWord';Value=$item.Block})))
+        LP-Line ('  '+$item.Note)
+    }
+    while ($true) {
+        $selection=(Read-Host '  Números separados por coma o Enter para cancelar').Trim()
+        if (!$selection) { LP-Line '[CANCELADO] Sin cambios.'; return }
+        try { $chosen=@(Select-PolicyIds $selection $catalog); break }
+        catch { LP-Line "[ENTRADA NO VÁLIDA] $($_.Exception.Message)" Yellow }
+    }
     $targetSid=''
     if (@($chosen | Where-Object Scope -eq 'User').Count) {
         $profiles=@(Get-CimInstance Win32_UserProfile -OperationTimeoutSec 10 | Where-Object { !$_.Special -and $_.Loaded -and $_.SID -match '^S-1-5-21-\d+-\d+-\d+-\d+$' })
         if (!$profiles.Count) { throw 'No hay perfiles de usuario cargados admitidos. Inicia sesión con el usuario objetivo.' }
         for ($i=0;$i -lt $profiles.Count;$i++) { UI-Line ("[$($i+1)] $($profiles[$i].LocalPath) | $($profiles[$i].SID)") }
-        $pick=0;if (![int]::TryParse((Read-Host '  Número del perfil objetivo'),[ref]$pick) -or $pick -lt 1 -or $pick -gt $profiles.Count) { throw 'Perfil no válido.' }
+        do {
+            $inputProfile=(Read-Host '  Perfil objetivo por número o Enter para cancelar').Trim()
+            if (!$inputProfile) { LP-Line '[CANCELADO] No se modificó Windows.'; return }
+            $pick=0
+            $valid=[int]::TryParse($inputProfile,[ref]$pick) -and $pick -ge 1 -and $pick -le $profiles.Count
+            if (!$valid) { LP-Line '[ENTRADA NO VÁLIDA] Elija uno de los perfiles de la lista.' Yellow }
+        } until ($valid)
         $targetSid=$profiles[$pick-1].SID
-        UI-Line ("Usuario objetivo: $($profiles[$pick-1].LocalPath). No se usará HKCU implícitamente.") Yellow
+        UI-Line ("Usuario objetivo: $($profiles[$pick-1].LocalPath). Se usará el perfil seleccionado.") Yellow
     }
     if ($action -eq 'B' -and 8 -in $chosen.Id) {
         $drive=Get-CimInstance Win32_LogicalDisk -Filter ("DeviceID='"+[IO.Path]::GetPathRoot($script:packageRoot).TrimEnd('\')+"'") -OperationTimeoutSec 8
@@ -127,17 +164,28 @@ function Policy-Menu {
     }
     $ops=@(foreach ($item in $chosen) {
         $path=Policy-Target $item $targetSid
-        $before=Read-PolicyValue $path $item.Name
+        try { $before=Read-PolicyValue $path $item.Name }
+        catch { throw "No se pudo consultar $($item.Title) en $path. No se inició la escritura. $($_.Exception.Message)" }
+        LP-Line "$($item.Title) | $path" White
+        LP-Display $item.Name $before
         $after=[pscustomobject]@{Present=($action -eq 'B');Kind='DWord';Value=$null}
         if ($after.Present) { $after.Value=$item.Block }
-        if (Same-PolicyValue $before $after) { UI-Line ("Sin cambio: $($item.Title)") DarkGray;continue }
+        if ($action -eq 'V') { continue }
+        LP-Display $item.Name $after 'Propuesto'
+        LP-Line $item.Note
+        if (Same-PolicyValue $before $after) { UI-Line ("Sin cambio: $($item.Title)") Gray;continue }
         [pscustomobject]@{Id=$item.Id;Title=$item.Title;Path=$path;Name=$item.Name;UserSid=$targetSid;Before=$before;After=$after;State='PLANIFICADO'}
     })
-    if (!$ops.Count) { UI-Line 'No hay cambios que aplicar.' Green;return }
-    Write-Host ($ops | Select-Object Title,Path,Name,@{N='Antes';E={if ($_.Before.Present) {$_.Before.Value} else {'Ausente'}}},@{N='Después';E={if ($_.After.Present) {$_.After.Value} else {'Ausente'}}} | Format-List | Out-String)
-    UI-Line 'Los cambios son valores locales del Registro. GPO/MDM/quiosco pueden imponer otros valores o reponerlos.' Yellow
-    UI-Line 'Quitar elimina solo el valor seleccionado; no borra su posible origen GPO. El desbloqueo avanzado conserva su opción en el menú.' Yellow
-    if ((Read-Host '  Escribe APLICAR para confirmar estos destinos') -cne 'APLICAR') { return }
+    if ($action -eq 'V') { LP-Line '[CONSULTA TERMINADA] Sin cambios en Windows.' Cyan; return }
+    if (!$ops.Count) { LP-Line 'Los valores ya coinciden con la selección.' Green; return }
+    LP-Section "CONFIRMACIÓN | Cambios en el Registro: $($ops.Count)"
+    foreach ($planned in $ops) {
+        LP-Line "$($planned.Title) | $($planned.Path) / $($planned.Name)" White
+        LP-Display $planned.Name $planned.After 'Destino'
+    }
+    UI-Line 'Los cambios son valores locales del Registro. Las directivas de grupo, la administración móvil o el modo quiosco pueden volver a imponerlos.' Yellow
+    UI-Line 'Quitar elimina el valor seleccionado. La directiva de origen se conserva si existe.' Yellow
+    if ((Read-Host '  Escribe APLICAR para confirmar estos destinos') -cne 'APLICAR') { LP-Line '[CANCELADO] Sin cambios en Windows.'; return }
     $folder=New-Session 'politicas';$path=Join-Path $folder 'POLITICAS.json'
     $tx=[pscustomobject]@{Format='RTICS-POLICY-1';Computer=$env:COMPUTERNAME;Created=(Get-Date -Format o);Operator=$script:currentSid;State='PREPARADO';Operations=$ops;Errors=@()}
     Apply-PolicyTransaction $tx $path

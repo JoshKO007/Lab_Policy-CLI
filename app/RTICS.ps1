@@ -147,7 +147,11 @@ function Diagnose {
     Native 'gpresult.exe' '/r' 25
     Native 'dsregcmd.exe' '/status' 15
     Log '--- Valores locales candidatos a reparacion ---'
-    $script:found = @(Candidates)
+    if ($script:snapshot) {
+        $script:found=@($script:snapshot.Registry | Where-Object {
+            $_.Status -eq 'OK' -and $_.Present -and (Is-Restriction $_.Name $_.Kind $_.Value)
+        } | Select-Object Path,Name,Kind,Value)
+    } else { $script:found=@(Candidates) }
     if ($script:found.Count) { Log ($script:found | Format-Table -AutoSize | Out-String -Width 200) }
     else { Log 'No se encontraron valores reparables en la lista limitada. No descarta otros bloqueos.' }
     Log '--- Politicas adicionales: solo lectura ---'
@@ -294,6 +298,7 @@ function Early-Backup {
         Save-Json $script:snapshot (Join-Path $run 'RESPALDO_INICIAL.json')
     }
     $script:snapshot.Registry=@(Registry-Snapshot)
+    if (@($script:snapshot.Registry | Where-Object Status -ne 'OK').Count) { $script:snapshot.Complete=$false }
     Save-Json $script:snapshot (Join-Path $run 'RESPALDO_INICIAL.json')
     $script:snapshot.Files | Export-Csv -LiteralPath (Join-Path $run 'ARCHIVOS_Y_CABECERAS.csv') -NoTypeInformation -Encoding utf8
     $script:snapshot.Registry | Export-Csv -LiteralPath (Join-Path $run 'REGISTRO_INICIAL.csv') -NoTypeInformation -Encoding utf8
@@ -319,9 +324,7 @@ Conservar la carpeta completa. La perdida de esta unidad puede perder el
 respaldo: se intenta una segunda copia si la herramienta esta en otra unidad
 local escribible. Revisar en pantalla si esa copia se logro.
 '@ | Set-Content -LiteralPath (Join-Path $run 'RECUPERACION.txt') -Encoding utf8
-    $okCopies=@($script:snapshot.Files | Where-Object { $_.Status -eq 'OK' }).Count
-    Show "Respaldo inicial: $okCopies copias verificadas de $($script:snapshot.Files.Count) archivos inventariados."
-    if (!$script:snapshot.Complete) { Show 'Respaldo incompleto en algunos ambitos: se conservara el diagnostico y se limitara la reparacion.' }
+    LP-Backup
     Mirror-Session
 }
 function Mirror-Session {
@@ -436,6 +439,7 @@ function Banner {
     Log 'Creado por Joshtin Yael Cortes López'
 }
 function Stage([int]$number,[string]$label) {
+    if ($Mode -eq 'Diagnostic') { LP-Section $label; Log $label; return }
     $completed=''.PadLeft($number,'#')
     $remaining=''.PadLeft((6-$number),'-')
     Write-Host "`n +--------------------------------------------------------------------+" -ForegroundColor DarkCyan
@@ -443,7 +447,17 @@ function Stage([int]$number,[string]$label) {
     Write-Host ' +--------------------------------------------------------------------+' -ForegroundColor DarkCyan
     Log "PASO $number : $label"
 }
-function Show([string]$message) { Write-Host " $message"; Log $message }
+function Show([string]$message) {
+    if ($Mode -eq 'Restore') { Write-Host " $message" }
+    else {
+        $color='Gray'
+        if ($message -match '^(Fallo|No se pudo|OPERACION DETENIDA|Reversion parcial)') { $color='Red' }
+        elseif ($message -match 'pendiente|incomplet|cancelad|omit|cambio de cuenta|no se obtuvo|administracion central') { $color='Yellow' }
+        elseif ($message -match 'verificada') { $color='Green' }
+        LP-Line $message $color
+    }
+    Log $message
+}
 function Load-Editor {
     Import-Module (Join-Path $PSScriptRoot 'Modules\PolicyFileEditor\PolicyFileEditor.psd1') -Global -ErrorAction Stop
 }
@@ -649,6 +663,7 @@ function Apply-Plan($policyPlan) {
         Journal 'ESCRIBIR_ARCHIVO' $file.Target 'INICIO'
         Atomic-File $file.Staged $file.Target
         if ((Get-FileHash -LiteralPath $file.Target -Algorithm SHA256).Hash -ne $file.AfterHash) { throw 'No coincide un archivo aplicado.' }
+        LP-Line "[ARCHIVO VERIFICADO] $($file.Target)" Green
         Journal 'ESCRIBIR_ARCHIVO' $file.Target 'VERIFICADO'
         Log "Archivo aplicado y verificado: $($file.Target)"
     }
@@ -660,12 +675,15 @@ function Apply-Plan($policyPlan) {
         Journal 'RETIRAR_VALOR' ($item.Path+'|'+$item.Name) 'INICIO'
         Remove-ItemProperty -LiteralPath $item.Path -Name $item.Name
         if ((Get-Item -LiteralPath $item.Path).GetValueNames() -contains $item.Name) { throw 'El valor retirado sigue presente.' }
+        LP-Line "[VALOR RETIRADO] $($item.Path) / $($item.Name)" Green
         Journal 'RETIRAR_VALOR' ($item.Path+'|'+$item.Name) 'VERIFICADO'
         Log "Valor residual retirado: $($item.Path) / $($item.Name)"
     }
     foreach ($item in $policyPlan) {
         $check=Get-PolicyFileEntry -Path $item.Source -Key $item.Key -ValueName $item.Name
-        if ($null -eq $check -or (Is-Restriction $item.Name $check.Type.ToString() $check.Data)) { throw 'Una directiva sigue activa despues de escribir.' }
+        $goal=0
+        if ($item.Kind -eq 'String') { $goal='' }
+        if ($null -eq $check -or $null -eq $check.Data -or $check.Type.ToString() -ne $item.Kind -or $check.Data -cne $goal) { throw "Verificación fallida: $($item.Source) / $($item.Name)" }
     }
     if ($script:manifest.PSObject.Properties.Name -contains 'Extras') { Apply-Extras $script:manifest.Extras }
     $script:manifest.State='APLICADO'; Save-Manifest
@@ -686,56 +704,66 @@ function Restore-Session {
 }
 function Wizard {
     if (Recovery-Pending) { return }
-    Stage 2 'RESPALDO INICIAL Y DIAGNOSTICO'
-    Show 'Copiando archivos de politicas y valores conocidos ANTES de interpretar su formato...'
+    Stage 2 'RESPALDO INICIAL Y DIAGNÓSTICO'
+    Show 'Guardando las directivas locales y los valores conocidos antes de analizarlos...'
     Early-Backup
     $script:extraInventory=@(Find-Extras)
     Save-Json $script:extraInventory (Join-Path $run 'COMPLEMENTARIOS_INICIAL.json')
-    Show 'Revisando permisos, grupos y configuracion local...'
+    Show 'Revisando permisos, grupos y configuración local...'
     Diagnose
     Stage 3 'PLAN DE CAMBIOS Y ALTERNATIVAS'
     $policyPlan=@(Scan-Policies)
+    LP-Report $policyPlan
     $registryReadFailures=@($script:snapshot.Registry | Where-Object { $_.Status -ne 'OK' })
     $blockedHives=@($script:policyIssues | Select-Object -ExpandProperty Hive -Unique)
     $blockedHives+=@($registryReadFailures | ForEach-Object { $_.Path.Split(':')[0] } | Select-Object -Unique)
     if (!$script:snapshot.Complete) { $blockedHives=@('HKLM','HKCU') }
-    $registryPlan=@(Candidates | Where-Object {
+    $registryPlan=@($script:found | Where-Object {
         ($_.Path.Split(':')[0] -notin $blockedHives) -and (($_.Path -like 'HKLM:*' -and $admin) -or ($_.Path -like 'HKCU:*' -and $sameUser))
     })
-    if ($script:policyIssues.Count) {
-        Show "Ambitos pendientes: $($script:policyIssues.Count). Sus archivos se conservan. Los demas siguen en revision."
-        Write-Host ($script:policyIssues | Format-Table Scope,Reason -Wrap | Out-String -Width 130)
-        Show 'Se omiten tambien valores efectivos del registro cuando su origen no pudo comprobarse.'
-    }
+    if ($script:policyIssues.Count) { LP-Line 'Los archivos sin verificar quedan fuera del plan.' Yellow }
     if (!$sameUser) { Show 'La elevacion cambio de cuenta. No se modifica el registro HKCU del usuario inicial.' }
     if ($registryReadFailures.Count) { Show "Lecturas de registro no disponibles: $($registryReadFailures.Count). Se omite su ambito y queda pendiente." }
     if ($script:managed -or $script:managementUnknown) { Show 'Hay indicios de administracion central o comprobacion incompleta; solo se aborda el origen LOCAL autorizado.' }
-    $script:extraInventory+=@(Direct-PolicyExtras $blockedHives)
-    $extraId=0; foreach ($op in $script:extraInventory) { $extraId++; $op.Id=$extraId }
-    Save-Json $script:extraInventory (Join-Path $run 'COMPLEMENTARIOS_INICIAL.json')
-    $selectedExtras=@(Select-Extras)
-    if ($script:extraIssues.Count) { Show "Consultas complementarias pendientes: $($script:extraIssues.Count). Ver COMPLEMENTARIOS_PENDIENTES.json." }
-    if (!$policyPlan.Count -and !$registryPlan.Count -and !$selectedExtras.Count) {
-        Stage 6 'RESPALDOS Y PENDIENTES'
-        Show 'No hay cambios automaticos aplicables con certeza. Windows no se modifico.'
-        Show 'Se conservaron respaldo, diagnostico y planes de recuperacion para los ambitos pendientes.'
-        Mirror-Session
-        return
+    if (!$script:managed -and !$script:managementUnknown -and $script:snapshot.Complete) {
+        $script:extraInventory+=@(Direct-PolicyExtras $blockedHives)
+    } elseif ($blockedHives.Count) {
+        LP-Line '[OMITIDO] Se conservan los valores de origen incierto en ámbitos sin verificar.' Yellow
     }
-    Show "Directivas locales seleccionadas: $($policyPlan.Count). Valores efectivos: $($registryPlan.Count). Cambios complementarios elegidos: $($selectedExtras.Count)."
-    if ($policyPlan.Count) { Write-Host ($policyPlan | Format-Table Scope,Name,Value -AutoSize | Out-String -Width 150) }
-    if ($registryPlan.Count) { Write-Host ($registryPlan | Format-Table Path,Name,Value -AutoSize | Out-String -Width 150) }
-    Show 'Una directiva de grupo afecta a todos sus destinatarios. gpupdate puede procesar otras directivas pendientes.'
-    if ((Read-Host 'Escribe REPARAR para preparar y aplicar; otra respuesta cancela') -cne 'REPARAR') { Show 'Cancelado. Respaldo inicial conservado; Windows no modificado.'; Mirror-Session; return }
-    Stage 4 'PREPARACION Y RESPALDO DE LA TRANSACCION'
+    LP-Section 'SELECCIÓN | Ningún cambio está marcado de antemano'
+    $list=@(LP-Plan $policyPlan $registryPlan $script:extraInventory)
+    if (!$list.Count) { LP-Line 'No hay cambios disponibles con la información obtenida.' Yellow; Mirror-Session; return }
+    LP-Line 'Archivo y Registro son destinos distintos. Una regla local puede volver a imponer un valor.'
+    LP-Line 'Los complementos pueden afectar a otros usuarios, servicios o conexiones. Revise su alcance.' Yellow
+    LP-Preview $list
+    $selected=@(LP-Choose $list)
+    if (!$selected.Count) { Show 'Cancelado. Se conserva el diagnóstico sin modificar Windows.'; Mirror-Session; return }
+    $policyPlan=@($selected | Where-Object Type -eq 'Archivo' | ForEach-Object { $_.Data })
+    $registryPlan=@($selected | Where-Object Type -eq 'Registro' | ForEach-Object { $_.Data })
+    $selectedExtras=@($selected | Where-Object Type -eq 'Complemento' | ForEach-Object { $_.Data })
+    LP-Section 'CONFIRMACIÓN | Solo se prepararán estos cambios'
+    LP-Preview $selected
+    LP-Line 'Se guardará RESTAURAR.json antes de escribir. Las reglas de grupo afectan a todos sus destinatarios.' Yellow
+    LP-Line 'La actualización general puede procesar otras directivas pendientes.' Yellow
+    $refresh=((Read-Host '  Escriba ACTUALIZAR para autorizar gpupdate después del cambio o Enter para omitir') -ceq 'ACTUALIZAR')
+    if ($refresh) { LP-Line '[AUTORIZADA] Actualización general tras aplicar el plan.' Yellow }
+    else { LP-Line '[OMITIDA] No se forzará la actualización general.' }
+    if ((Read-Host 'Escriba REPARAR para aplicar la selección o Enter para cancelar') -cne 'REPARAR') { Show 'Cancelado. Respaldo inicial conservado; Windows no modificado.'; Mirror-Session; return }
+    Stage 4 'PREPARACIÓN Y RESPALDO DE LA TRANSACCIÓN'
     Build-Backup $policyPlan $registryPlan
     $script:manifest.Format=5
     $script:manifest | Add-Member -NotePropertyName Extras -NotePropertyValue $selectedExtras -Force
     Preflight-Extras $selectedExtras
     Save-Manifest
-    Show "Recuperacion de esta transaccion: $script:manifestPath"
+    $savedHash=(Get-FileHash -LiteralPath $script:manifestPath -Algorithm SHA256).Hash
+    $stored=Get-Content -LiteralPath $script:manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($stored.State -ne 'RESPALDO_COMPLETO' -or $stored.Format -ne 5 -or
+        $stored.Registry.Count -ne $registryPlan.Count -or $stored.Extras.Count -ne $selectedExtras.Count -or
+        $stored.Files.Count -ne $script:manifest.Files.Count) { throw 'Índice de recuperación incompleto. Se cancela antes de escribir.' }
+    if ((Get-FileHash -LiteralPath $script:manifestPath -Algorithm SHA256).Hash -ne $savedHash) { throw 'El índice cambió durante la verificación.' }
+    Show "Recuperación de esta transacción: $script:manifestPath"
     Mirror-Session
-    Stage 5 'APLICACION CON RECUPERACION'
+    Stage 5 'APLICACIÓN CON RECUPERACIÓN'
     try { Apply-Plan $policyPlan }
     catch {
         Show "Fallo al aplicar: $($_.Exception.Message)"
@@ -752,45 +780,36 @@ function Wizard {
         Mirror-Session
         return
     }
-    Show 'Archivos aplicados y comprobados. Actualizando directivas...'
-    Native 'gpupdate.exe' '/force /wait:15' 25
-    $refreshExit=$script:LastNativeExit
-    Stage 6 'VERIFICACION Y RESULTADOS'
-    # Verificar cambios seleccionados sobre los origenes actuales. Los ambitos
-    # omitidos siguen pendientes; no se informa un resultado limpio global.
-    $stillActive=@()
-    foreach ($item in $policyPlan) {
-        try {
-            Validate-PolicyFile $item.Source
-            $check=Get-PolicyFileEntry -Path $item.Source -Key $item.Key -ValueName $item.Name
-            if ($null -eq $check -or (Is-Restriction $item.Name $check.Type.ToString() $check.Data)) { $stillActive+=$item.Name }
-        } catch { $stillActive+=$item.Name; Log "Verificacion pendiente: $($_.Exception.Message)" }
+    $refreshExit=$null
+    if ($refresh) {
+        Native 'gpupdate.exe' '/force /wait:15' 25
+        $refreshExit=$script:LastNativeExit
     }
-    $registryRemaining=@(Candidates | Where-Object { ($_.Path -like 'HKLM:*') -or ($_.Path -like 'HKCU:*' -and $sameUser) })
-    $extraPending=@()
-    foreach ($op in $selectedExtras) {
-        try { if ((Extra-Hash (Read-Extra $op)) -ne $op.AfterHash) { $extraPending+=$op.Detail } }
-        catch { $extraPending+=$op.Detail; Log "Complementario pendiente: $($_.Exception.Message)" }
-    }
-    Log "Pendientes: directivas seleccionadas=$($stillActive.Count); valores activos=$($registryRemaining.Count); ambitos omitidos=$($script:policyIssues.Count); gpupdate=$refreshExit"
-    Log "Cambios complementarios pendientes de verificacion: $($extraPending.Count)."
-    if ($stillActive.Count -or $registryRemaining.Count -or $script:policyIssues.Count -or $registryReadFailures.Count -or !$script:snapshot.Complete -or $extraPending.Count -or $script:extraIssues.Count -or $refreshExit -ne 0) {
+    Stage 6 'VERIFICACIÓN Y RESULTADOS'
+    $pending=@(LP-PostCheck $selected)
+    $refreshPending=($refresh -and $refreshExit -ne 0) -or (!$refresh -and $policyPlan.Count)
+    if ($pending.Count -or $refreshPending -or $script:policyIssues.Count -or !$script:snapshot.Complete -or $script:extraIssues.Count) {
         $script:manifest.State='APLICADO_CON_PENDIENTES'
-        Show 'APLICACION CON PENDIENTES. El informe diferencia lo reparado, lo omitido y lo que falta aplicar.'
+        LP-Line '[PENDIENTE] Revise las diferencias, las consultas incompletas y la actualización de directivas.' Yellow
     } else {
         $script:manifest.State='VERIFICADO_ARCHIVOS'
-        Show 'Las restricciones seleccionadas ya no estan activas en los archivos revisados.'
+        LP-Line '[VERIFICADO] Los destinos seleccionados coinciden con el plan.' Green
     }
     Save-Manifest
-    if ($refreshExit -ne 0) { Show "gpupdate pendiente o fallido (codigo $refreshExit). Guardar trabajo y revisar al volver a iniciar sesion." }
-    Show 'Falta probar Configuracion y una instalacion autorizada en el usuario afectado. No se declara una reparacion universal.'
-    Show 'No se reinicia automaticamente. Para deshacer: utilidades\RESTAURAR.cmd con el archivo indicado.'
+    Log "Verificación posterior: pendientes=$($pending -join ','); actualización autorizada=$refresh; código=$refreshExit"
+    if ($refresh -and $refreshExit -ne 0) { LP-Line "[ERROR] Actualización de directivas incompleta. Código: $refreshExit" Red }
+    LP-Line '[PRUEBA PENDIENTE] Compruebe la función en la cuenta afectada con [5]. Una directiva central puede reaplicarse.' Yellow
+    LP-Line 'Vuelva a abrir la aplicación. Puede requerirse cerrar sesión o reiniciar; no se ha confirmado ni programado un reinicio.'
     Mirror-Session
+
 }
 try {
     . (Join-Path $PSScriptRoot 'Modules\Restrictions.ps1')
     . (Join-Path $PSScriptRoot 'Modules\AdvancedDiagnostics.ps1')
+    if ($Mode -ne 'Restore') { . (Join-Path $PSScriptRoot 'Modules\PolicyView.ps1') }
     Banner
+    if ($Mode -eq 'Diagnostic') { LP-Section '[1] Diagnóstico de restricciones y respaldo | Solo lectura de Windows' }
+    if ($Mode -eq 'Wizard') { LP-Section '[2] Desbloqueo de restricciones | Requiere selección y confirmación' }
     Stage 1 'PERMISOS Y PREPARACION'
     Show "Cuenta: $($identity.Name) | Administrador efectivo: $admin"
     if ($InitialReportPath) { Show "Evidencia del usuario antes de elevar: $InitialReportPath" }
@@ -810,13 +829,17 @@ try {
             Diagnose
         }
     } elseif ($Mode -eq 'Diagnostic') {
-        Stage 2 'RESPALDO Y DIAGNOSTICO SIN REPARACIONES'
+        Stage 2 'RESPALDO Y DIAGNÓSTICO SIN REPARACIONES'
         Early-Backup
         $script:extraInventory=@(Find-Extras)
         Save-Json $script:extraInventory (Join-Path $run 'COMPLEMENTARIOS_INICIAL.json')
         Diagnose
-        @(Scan-Policies) | Export-Csv -LiteralPath (Join-Path $run 'GPO_DETECTADAS.csv') -NoTypeInformation -Encoding utf8
-        Show 'Diagnostico terminado. No se cambio Windows.'
+        $matchesLocal=@(Scan-Policies)
+        LP-Report $matchesLocal
+        $matchesLocal | Export-Csv -LiteralPath (Join-Path $run 'GPO_DETECTADAS.csv') -NoTypeInformation -Encoding utf8
+        LP-Line "Consultas complementarias: $($script:extraInventory.Count) elementos para revisar." White
+        foreach ($extra in $script:extraInventory) { LP-Line "[SOLO LECTURA] $($extra.Kind) | $($extra.Target) | Propuesta opcional: $($extra.Detail)" }
+        Show 'Diagnóstico terminado. No se modificaron directivas. El inventario adicional se guardará por separado.'
         Mirror-Session
     } elseif ($Mode -eq 'Restore') { Restore-Session }
     else { Wizard }
